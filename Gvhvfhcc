@@ -1,0 +1,145 @@
+--------------------------------------------------
+-- SETTINGS & VALIDATION
+--------------------------------------------------
+local TargetPlaceID = 73902483975735 
+local TeleportService = game:GetService("TeleportService")
+local Players = game:GetService("Players")
+local LocalPlayer = Players.LocalPlayer
+
+-- فحص الأيدي قبل تشغيل أي شيء
+if game.PlaceId ~= TargetPlaceID then
+    TeleportService:Teleport(TargetPlaceID, LocalPlayer)
+    return -- إيقاف تنفيذ باقي السكربت في هذا المكان
+end
+
+local WeaponName = "Katana"
+local TweenSpeed = 350
+local HoverHeight = 20
+local UpdateRate = 0.1
+local waiting = false
+
+--------------------------------------------------
+-- SERVICES
+--------------------------------------------------
+local TweenService = game:GetService("TweenService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local EnemiesFolder = workspace:WaitForChild("Enemies")
+
+--------------------------------------------------
+-- FUNCTIONS (نفس الوظائف السابقة)
+--------------------------------------------------
+
+local function ToggleNoClip(state)
+    local char = LocalPlayer.Character
+    if not char then return end
+    for _, part in pairs(char:GetChildren()) do
+        if part:IsA("BasePart") then
+            part.CanCollide = not state
+        end
+    end
+end
+
+local function GetCharacter()
+    return LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait()
+end
+
+local function EquipWeapon()
+    local char = GetCharacter()
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    if not hum or char:FindFirstChild(WeaponName) then return end
+
+    local backpack = LocalPlayer:FindFirstChild("Backpack")
+    local tool = backpack and backpack:FindFirstChild(WeaponName)
+    if tool then
+        hum:EquipTool(tool)
+    end
+end
+
+local function GetSessionID()
+    local success, result = pcall(function()
+        local SendHits = getrenv()._G.SendHitsToServer
+        if not SendHits then return "000000" end
+        local upvalues = getupvalues(SendHits)
+        local CombatThread = upvalues[1]
+        local UserIDSlice = tostring(LocalPlayer.UserId):sub(2, 4)
+        local MemorySlice = tostring(CombatThread):sub(11, 15)
+        return UserIDSlice .. MemorySlice
+    end)
+    return success and result or "000000"
+end
+
+--------------------------------------------------
+-- COMBAT
+--------------------------------------------------
+local Net = ReplicatedStorage:WaitForChild("Modules"):WaitForChild("Net")
+local RegisterAttack = Net["RE/RegisterAttack"]
+local RegisterHit = Net["RE/RegisterHit"]
+
+local function Attack(TargetCharacter)
+    local root = TargetCharacter:FindFirstChild("HumanoidRootPart")
+    if not root then return end
+    RegisterAttack:FireServer(0.5)
+    local limb = TargetCharacter:FindFirstChild("RightLowerLeg") or root
+    RegisterHit:FireServer(limb, {}, nil, GetSessionID())
+end
+
+--------------------------------------------------
+-- MOVEMENT
+--------------------------------------------------
+local function TweenTo(targetRoot)
+    local char = GetCharacter()
+    local hrp = char:FindFirstChild("HumanoidRootPart")
+    if not hrp or not targetRoot then return end
+
+    local targetPos = targetRoot.Position + Vector3.new(0, HoverHeight, 0)
+    local dist = (hrp.Position - targetPos).Magnitude
+    local duration = dist / TweenSpeed
+
+    ToggleNoClip(true)
+    local tween = TweenService:Create(hrp, TweenInfo.new(duration, Enum.EasingStyle.Linear), {
+        CFrame = CFrame.new(targetPos, targetRoot.Position)
+    })
+    tween:Play()
+    tween.Completed:Wait()
+    ToggleNoClip(false)
+end
+
+local function GetNearestMob()
+    local char = GetCharacter()
+    local hrp = char:FindFirstChild("HumanoidRootPart")
+    if not hrp then return nil end
+
+    local nearestMob, shortestDistance = nil, math.huge
+    for _, mob in pairs(EnemiesFolder:GetChildren()) do
+        local hum = mob:FindFirstChildOfClass("Humanoid")
+        local root = mob:FindFirstChild("HumanoidRootPart")
+        if hum and root and hum.Health > 0 then
+            local dist = (hrp.Position - root.Position).Magnitude
+            if dist < shortestDistance then
+                shortestDistance = dist
+                nearestMob = mob
+            end
+        end
+    end
+    return nearestMob
+end
+-- MAIN 
+while task.wait() do
+    EquipWeapon()
+    local Enemy = GetNearestMob()
+    
+    if Enemy then
+        waiting = false
+        local root = Enemy:FindFirstChild("HumanoidRootPart")
+        if root then
+            while Enemy and Enemy.Parent and Enemy:FindFirstChildOfClass("Humanoid").Health > 0 do
+                TweenTo(root)
+                Attack(Enemy)
+                task.wait(UpdateRate)
+            end
+        end
+    else
+        waiting = true
+        task.wait(0.1)
+    end
+end
